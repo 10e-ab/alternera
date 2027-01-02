@@ -32,6 +32,7 @@ defmodule Alternera.Proxy.ClientLimits.Plans do
   require Logger
 
   alias Alternera.Accounts.Changes.BroadcastClientLimitsChanged
+  alias Alternera.KeptReads
   alias Alternera.Proxy.ClientLimits
   alias Alternera.Repo
 
@@ -207,7 +208,10 @@ defmodule Alternera.Proxy.ClientLimits.Plans do
   defp in_scope?(_key, :all), do: true
   defp in_scope?(key, tenant_id), do: elem(key, 0) == tenant_id
 
-  defp rows(scope) do
+  defp rows(:all), do: KeptReads.read({:usage_plans}, fn -> read_rows(:all) end)
+  defp rows(tenant_id), do: read_rows(tenant_id)
+
+  defp read_rows(scope) do
     {where, params} = tenant_filter(scope)
 
     with {:ok, plans} <-
@@ -283,7 +287,7 @@ defmodule Alternera.Proxy.ClientLimits.Plans do
   end
 
   defp query(sql, params) do
-    case Repo.query(sql, params) do
+    case Repo.read_sql(sql, params) do
       {:ok, %{rows: rows}} -> {:ok, rows}
       {:error, error} -> {:error, error}
     end

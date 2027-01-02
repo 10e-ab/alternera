@@ -25,6 +25,7 @@ defmodule Alternera.SSL.CertificateVerifier do
   require Alternera.SSL.X509
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.KeptReads
   alias Alternera.ReservedUpstreams
   alias Alternera.Settings
 
@@ -580,6 +581,13 @@ defmodule Alternera.SSL.CertificateVerifier do
     :ok
   end
 
+  @doc "Reads the tenant's certificates ahead of its first dial."
+  @spec warm(String.t()) :: :ok
+  def warm(tenant_id) do
+    load_custom_ca_certs(tenant_id)
+    :ok
+  end
+
   defp load_custom_ca_certs(tenant_id) do
     now = System.monotonic_time(:millisecond)
 
@@ -636,10 +644,12 @@ defmodule Alternera.SSL.CertificateVerifier do
     Logger.debug("Query filter: #{inspect(query.filter)}")
 
     result =
-      Ash.read(query,
-        tenant: tenant_id,
-        actor: Alternera.SystemActor.new()
-      )
+      KeptReads.read({:upstream_cas, tenant_id}, fn ->
+        Ash.read(query,
+          tenant: tenant_id,
+          actor: Alternera.SystemActor.new()
+        )
+      end)
 
     Logger.debug("Ash.read result: #{inspect(result)}")
 

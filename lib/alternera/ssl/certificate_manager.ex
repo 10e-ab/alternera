@@ -7,6 +7,7 @@ defmodule Alternera.SSL.CertificateManager do
 
   require Logger
   use GenServer
+  alias Alternera.KeptReads
   alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.Settings
   alias Alternera.SSL.CaNotifications
@@ -739,11 +740,23 @@ defmodule Alternera.SSL.CertificateManager do
     end
   end
 
+  @doc """
+  The tenant's certificate authority, its key encrypted. Kept for a start
+  without the database (`Alternera.KeptReads`): this node may have to write
+  its files again then.
+  """
+  @spec tenant_certificate(String.t(), String.t()) :: {:ok, struct() | nil} | {:error, term()}
+  def tenant_certificate(cert_id, tenant_id) do
+    KeptReads.read({:tenant_certificate, tenant_id, cert_id}, fn ->
+      TenantCertificate.get_by_id(%{id: cert_id},
+        actor: Alternera.SystemActor.new(),
+        tenant: tenant_id
+      )
+    end)
+  end
+
   defp ensure_ca_files_on_disk(ca_dir, ca_cert_path, ca_key_path, cert_id, tenant_id) do
-    case TenantCertificate.get_by_id(%{id: cert_id},
-           actor: Alternera.SystemActor.new(),
-           tenant: tenant_id
-         ) do
+    case tenant_certificate(cert_id, tenant_id) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         File.mkdir_p!(ca_dir)
         File.write!(ca_cert_path, tenant_cert.ca_cert_pem)

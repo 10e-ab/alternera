@@ -18,6 +18,7 @@ defmodule Alternera.Testing.AuthHostMatcher do
 
   alias Alternera.HostPattern
   alias Alternera.HostPattern.Index
+  alias Alternera.KeptReads
   alias Alternera.StepWait
   alias Alternera.Testing.AuthProfile
 
@@ -69,6 +70,13 @@ defmodule Alternera.Testing.AuthHostMatcher do
           profile -> {:ok, profile}
         end
     end
+  end
+
+  @doc "Reads the tenant's profiles ahead of its first request."
+  @spec warm(String.t()) :: :ok
+  def warm(tenant_id) do
+    enabled_profiles_index(tenant_id)
+    :ok
   end
 
   # {scheme, host, effective_port} for a URL whose scheme is http or https and
@@ -219,7 +227,9 @@ defmodule Alternera.Testing.AuthHostMatcher do
 
   defp load_enabled_profiles(tenant_id) do
     case StepWait.run(fn ->
-           AuthProfile.enabled_for_tenant(tenant_id, tenant: tenant_id, authorize?: false)
+           KeptReads.read({:auth_profiles, tenant_id}, fn ->
+             AuthProfile.enabled_for_tenant(tenant_id, tenant: tenant_id, authorize?: false)
+           end)
          end) do
       {:ok, profiles} ->
         {:ok, profiles}

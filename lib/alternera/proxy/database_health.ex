@@ -195,6 +195,30 @@ defmodule Alternera.Proxy.DatabaseHealth do
     :ok
   end
 
+  @doc """
+  Has the database count as `:offline`, for `reason`, before this process runs:
+  the node starts without it (`Alternera.Proxy.NodeSnapshot`).
+  """
+  @spec begin_offline(String.t()) :: :ok
+  def begin_offline(reason) do
+    create_words()
+    RecordingOutage.database_down(%RuntimeError{message: reason})
+    Repo.wait_for_connection(false)
+
+    :persistent_term.put(
+      @status_key,
+      %{online() | state: :offline, since: DateTime.utc_now(:second), reason: reason}
+    )
+
+    publish_readable(false)
+    :atomics.put(:persistent_term.get(@key), @active, 1)
+  end
+
+  defp create_words do
+    if :persistent_term.get(@key, nil) == nil,
+      do: :persistent_term.put(@key, :atomics.new(3, signed: true))
+  end
+
   # -- server ------------------------------------------------------------------
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -204,12 +228,15 @@ defmodule Alternera.Proxy.DatabaseHealth do
     Process.flag(:trap_exit, true)
     :ok = DatabaseOfflineMode.subscribe_local()
 
-    if :persistent_term.get(@key, nil) == nil,
-      do: :persistent_term.put(@key, :atomics.new(3, signed: true))
+    create_words()
 
-    :atomics.put(:persistent_term.get(@key), @active, 0)
-    publish_readable(true)
-    Repo.wait_for_connection(true)
+    # Begun offline, by a node that started without the database or by this
+    # process before it crashed, it stays so until it has asked.
+    unless RecordingOutage.down?() and DatabaseOfflineMode.enabled?() do
+      :atomics.put(:persistent_term.get(@key), @active, 0)
+      publish_readable(true)
+      Repo.wait_for_connection(true)
+    end
 
     state = %{
       verdict: nil,
@@ -296,7 +323,7 @@ defmodule Alternera.Proxy.DatabaseHealth do
         :atomics.put(words, @last_ok, now_ms())
         # Begins as the buffers last saw it: the switch may be turned on in an
         # outage.
-        verdict = Verdict.new(RecordingOutage.down?())
+        verdict = begin_verdict()
 
         begun = follow(%{state | verdict: verdict})
 
@@ -313,6 +340,16 @@ defmodule Alternera.Proxy.DatabaseHealth do
 
       _as_it_is ->
         state
+    end
+  end
+
+  defp begin_verdict do
+    case if(active?(), do: :persistent_term.get(@status_key, nil)) do
+      %{state: :offline, declared: nil, reason: reason} when is_binary(reason) ->
+        Verdict.new(RecordingOutage.down?(), reason)
+
+      _none ->
+        Verdict.new(RecordingOutage.down?())
     end
   end
 

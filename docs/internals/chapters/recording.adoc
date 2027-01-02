@@ -739,7 +739,9 @@ back counted in the next, the return only when the outage was told of, and the
 spool again only after it has been under 70 %. At the third time within an
 hour that the database goes or comes back, one mail says that it is unstable,
 and then one an hour until nothing has changed for an hour. What was sent is
-told to the other nodes and kept in `offline/<instance>.mails`.
+told to the other nodes and kept in `offline/<instance>.mails`. A mail about an
+outage names the certificates that end within 14 days
+(`NodeSnapshot.Expiring`), the first ten.
 
 Steps that have no copy are not refused by one missed probe. Until the third,
 a persistent store and Raise an alert give up after 2 seconds, and only if a
@@ -758,7 +760,8 @@ free connection fails at once instead of after ten seconds
 Everything a request looks up through a cache with a time limit then goes on
 with the cache's last copy without a wait: the stores' settings, the
 pipelines' and tests' evaluation mode, the tenant's settings. Raw SQL
-(`Repo.query/3`) is not covered.
+(`Repo.query/3`) is not covered, except what the caches read by it through
+`Repo.read_sql/2`.
 
 Rows go to disk from a buffer's flusher in two cases: its table is at the
 high mark, or a producer of a spooling tenant is held. The database need not

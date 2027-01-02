@@ -31,6 +31,7 @@ defmodule Alternera.Pipelines.PluginSwitches do
 
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.Pipelines.{Cache, PluginRegistry, PluginSwitch}
   alias Alternera.ScopedEnv
 
@@ -250,7 +251,9 @@ defmodule Alternera.Pipelines.PluginSwitches do
   """
   @spec read() :: {:ok, snapshot()} | :error
   def read do
-    case Ash.read(PluginSwitch, actor: %{system: true}) do
+    case KeptReads.read({:plugin_switches}, fn ->
+           Ash.read(PluginSwitch, actor: %{system: true})
+         end) do
       {:ok, rows} ->
         {:ok,
          Enum.reduce(rows, @empty, fn

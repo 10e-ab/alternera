@@ -1,12 +1,14 @@
 defmodule Alternera.Proxy.DatabaseHealth.Nodes do
   @moduledoc """
   The offline mode's state on every node, for the Admin page: each node
-  checks the database itself and has a spool of its own.
+  checks the database itself, and has a spool and a file to start from of its
+  own.
   """
 
   require Logger
 
   alias Alternera.Proxy.DatabaseHealth
+  alias Alternera.Proxy.NodeSnapshot
   alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingSpool.Replayer
 
@@ -16,7 +18,8 @@ defmodule Alternera.Proxy.DatabaseHealth.Nodes do
           node: node(),
           database: DatabaseHealth.status(),
           spool: RecordingSpool.status(),
-          replay: Replayer.status()
+          replay: Replayer.status(),
+          start: NodeSnapshot.status()
         }
 
   @doc """
@@ -49,7 +52,8 @@ defmodule Alternera.Proxy.DatabaseHealth.Nodes do
       node: node(),
       database: DatabaseHealth.status(),
       spool: RecordingSpool.status(),
-      replay: Replayer.status()
+      replay: Replayer.status(),
+      start: NodeSnapshot.status()
     }
   end
 end

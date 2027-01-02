@@ -22,6 +22,7 @@ defmodule Alternera.SettingsCache do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.KeptReads
   alias Alternera.SandboxError
   alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache.Hooks
@@ -530,6 +531,16 @@ defmodule Alternera.SettingsCache do
     GenServer.call(server_name(), {:invalidate_tenant_sync, tenant_id})
   end
 
+  @doc """
+  Reads every tenant's settings so that their rows are kept as they are now
+  (`Alternera.KeptReads`), and leaves the cache alone. A failure is logged.
+  """
+  @spec keep_rows() :: :ok
+  def keep_rows do
+    _read = safe_load_tenant_settings(&read_and_keep/1, true)
+    :ok
+  end
+
   # Server Callbacks
 
   @doc """
@@ -647,7 +658,7 @@ defmodule Alternera.SettingsCache do
       "Updated ETS cache for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
-    {:noreply, state}
+    {:noreply, keep_rows_soon(state)}
   end
 
   @impl true
@@ -662,7 +673,7 @@ defmodule Alternera.SettingsCache do
       "Updated ETS cache (sync) for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
-    {:reply, :ok, state}
+    {:reply, :ok, keep_rows_soon(state)}
   end
 
   @impl true
@@ -692,6 +703,11 @@ defmodule Alternera.SettingsCache do
         schedule_refresh(@retry_refresh_ms)
         {:noreply, state}
     end
+  end
+
+  def handle_info(:keep_rows, state) do
+    Task.Supervisor.start_child(Alternera.TaskSupervisor, &keep_rows/0)
+    {:noreply, Map.delete(state, :keep_rows_timer)}
   end
 
   # The node that switched the feature has the new setting before it
@@ -870,12 +886,33 @@ defmodule Alternera.SettingsCache do
 
   # Private Functions
 
+  # A save puts the tenant in the cache as the saver has it, and the rows are
+  # kept for a start without the database by reading them. A second later the save
+  # has been committed, and several have become one read.
+  defp keep_rows_soon(%{table: @default_table} = state) do
+    if KeptReads.keeping?() and not Map.has_key?(state, :keep_rows_timer),
+      do: Map.put(state, :keep_rows_timer, Process.send_after(self(), :keep_rows, 1_000)),
+      else: state
+  end
+
+  defp keep_rows_soon(state), do: state
+
   # `{:ok, settings_by_tenant}`, or `{:error, reason}` when the read failed.
   # A failed read is NOT an empty tenant list: `populate_ets/2` deletes
   # every cached tenant the list does not name, so returning `%{}` here
   # emptied the whole cache at the first refresh of a database outage
   # (found 2026-11-02), and every reader fell back to its default.
   defp load_tenant_settings(certificate_lookup) do
+    with {:ok, settings} <- read_and_keep(certificate_lookup) do
+      Logger.info("Loaded settings for #{map_size(settings)} tenants")
+      {:ok, settings}
+    end
+  end
+
+  defp read_and_keep(certificate_lookup),
+    do: KeptReads.read({:tenant_settings}, fn -> read_tenant_settings(certificate_lookup) end)
+
+  defp read_tenant_settings(certificate_lookup) do
     query = Tenant
 
     case Ash.read(query, actor: Alternera.SystemActor.new()) do
@@ -887,7 +924,6 @@ defmodule Alternera.SettingsCache do
             {tenant.id, settings}
           end)
 
-        Logger.info("Loaded settings for #{length(tenants)} tenants")
         {:ok, result}
 
       {:error, reason} ->

@@ -28,6 +28,8 @@ defmodule Alternera.Testing.TestsRuntime do
   require Logger
 
   alias Alternera.HttpUtils
+  alias Alternera.KeptReads
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Matching
   alias Alternera.Testing.ConditionEvaluator
   alias Alternera.Testing.TestMatcher
@@ -132,6 +134,33 @@ defmodule Alternera.Testing.TestsRuntime do
       _ ->
         nil
     end
+  end
+
+  @doc """
+  Keeps what the tenant's compiled tests need for a start without the database:
+  the code of the active ones and of those a client is set to, and which tests
+  are on. The last is read each time, since switching a test on or off compiles
+  nothing.
+  """
+  @spec warm(String.t()) :: :ok
+  def warm(tenant_id) do
+    active =
+      for type <- [:mock, :spy],
+          {:ok, version} when is_integer(version) <-
+            [TestsStorage.get_active_version_by_type(tenant_id, type)],
+          do: [type, version]
+
+    chosen = for {type, version} <- SignInCopy.test_versions(tenant_id), do: [type, version]
+    used = Enum.uniq(active ++ chosen)
+    if used != [], do: read_enabled(tenant_id)
+
+    for [type, version] <- used do
+      KeptReads.have({:compiled_tests, tenant_id, type, version}, fn ->
+        TestsStorage.get_bytecode_by_type(tenant_id, version, type)
+      end)
+    end
+
+    KeptReads.retain(:compiled_tests, tenant_id, used)
   end
 
   @doc """
@@ -643,15 +672,18 @@ defmodule Alternera.Testing.TestsRuntime do
     new
   end
 
-  defp do_sync_enabled_state(tenant_id) do
-    alias Alternera.Testing.Test
+  defp read_enabled(tenant_id) do
+    KeptReads.read({:tests_enabled, tenant_id}, fn ->
+      Alternera.Testing.Test
+      |> Ash.Query.for_read(:list_by_priority, %{}, actor: Alternera.SystemActor.new())
+      |> Ash.read!(tenant: tenant_id)
+    end)
+  end
 
+  defp do_sync_enabled_state(tenant_id) do
     # Get all tests for tenant and update ETS
     try do
-      tests =
-        Test
-        |> Ash.Query.for_read(:list_by_priority, %{}, actor: Alternera.SystemActor.new())
-        |> Ash.read!(tenant: tenant_id)
+      tests = read_enabled(tenant_id)
 
       Enum.each(tests, fn test ->
         :ets.insert(:tests_enabled_state, {{tenant_id, test.id}, test.enabled})
@@ -699,7 +731,9 @@ defmodule Alternera.Testing.TestsRuntime do
 
       {:ok, put_modules(state, %{state | active_modules: new_active_modules})}
     else
-      case TestsStorage.get_bytecode_by_type(tenant_id, version, test_type) do
+      case KeptReads.read({:compiled_tests, tenant_id, test_type, version}, fn ->
+             TestsStorage.get_bytecode_by_type(tenant_id, version, test_type)
+           end) do
         {:ok, bytecode} ->
           loaded =
             with :ok <- load_module_safe(module_name, bytecode) do

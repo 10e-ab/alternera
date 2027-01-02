@@ -132,6 +132,9 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   # it and each of its environments (`{id, source}`): `SignInCopy.Loader`.
   @callback warm(binary(), [{String.t(), String.t()}]) :: :ok
 
+  # Drops what those caches hold of a tenant, to be read again.
+  @callback forget(binary()) :: :ok
+
   # What runs under the proxy's supervisors, at the place each list is asked for.
   @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
   @callback service_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
@@ -148,6 +151,10 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @doc "Reads the pipelines of a tenant and its environments into this node's caches."
   @spec warm(binary(), [{String.t(), String.t()}]) :: :ok
   def warm(tenant_id, environments), do: impl().warm(tenant_id, environments)
+
+  @doc "Drops the pipelines of a tenant from this node's caches."
+  @spec forget(binary()) :: :ok
+  def forget(tenant_id), do: impl().forget(tenant_id)
 
   @doc "What ended the exchange's steps, if anything did."
   @spec stop(term()) :: map() | nil

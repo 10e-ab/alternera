@@ -291,6 +291,31 @@ defmodule AlterneraWeb.Admin.OfflineModePageTest do
       assert said(document, "[data-replay]") == "Waiting for the database"
     end
 
+    test "the file a node can start from, and that it did" do
+      saved_at = ~U[2027-01-01 12:30:00Z]
+      start = %{source: :database, saved_at: saved_at, bytes: 2_097_152, missing: []}
+
+      document = status(node_state(%{start: start}))
+      assert said(document, "[data-start-file]") == "As of 2027-01-01 12:30 2 MB, encrypted"
+
+      started = %{start: %{start | source: {:snapshot, ~U[2027-01-01 11:00:00Z]}}}
+      away = Map.put(started, :database, %{state: :offline})
+
+      assert said(status(node_state(away)), "[data-started-from-file]") ==
+               "Started without the database, from its file as of 2027-01-01 11:00"
+
+      # The database is back: what it started from is no longer of interest.
+      assert said(status(node_state(started)), "[data-started-from-file]") == ""
+
+      none = %{start: %{start | saved_at: nil, bytes: 0}}
+      assert said(status(node_state(none)), "[data-start-file]") =~ "None yet"
+
+      # A node of a version without such a file, and one with the mode off.
+      assert said(status(node_state(%{})), "[data-start-file]") == "—"
+      off = %{start: start, database: %{active: false}}
+      assert said(status(node_state(off)), "[data-start-file]") == "—"
+    end
+
     test "a database that answers and cannot save" do
       document = status(node_state(%{database: %{state: :cannot_save, reason: "disk full"}}))
       assert said(document, "[data-database='cannot_save']") =~ "cannot save"

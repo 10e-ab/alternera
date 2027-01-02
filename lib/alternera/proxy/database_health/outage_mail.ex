@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.DatabaseHealth.OutageMail do
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Nodes
   alias Alternera.Proxy.DatabaseHealth.OutageMail.Rules
+  alias Alternera.Proxy.NodeSnapshot.Expiring
   alias Alternera.Proxy.SealedTerm
   alias Alternera.Proxy.SignInCopy
   alias Alternera.SystemSettings
@@ -169,7 +170,8 @@ defmodule Alternera.Proxy.DatabaseHealth.OutageMail do
         Logger.warning("[OutageMail] #{mail.kind} is not mailed: there is no administrator")
 
       true ->
-        {subject, text} = written(mail, rules, nodes)
+        ending = if mail.kind in [:offline, :cannot_save], do: Expiring.soon(), else: []
+        {subject, text} = written(mail, rules, nodes, ending)
         for address <- addresses, do: deliver(address, subject, text, settings)
     end
   end
@@ -193,13 +195,14 @@ defmodule Alternera.Proxy.DatabaseHealth.OutageMail do
     end
   end
 
-  @doc "The subject and the text of a mail."
-  @spec written(Rules.mail(), Rules.t(), [Nodes.state()]) :: {String.t(), String.t()}
-  def written(mail, rules, nodes) do
+  @doc "The subject and the text of a mail. `ending` are the certificates it is to name."
+  @spec written(Rules.mail(), Rules.t(), [Nodes.state()], [Expiring.certificate()]) ::
+          {String.t(), String.t()}
+  def written(mail, rules, nodes, ending \\ []) do
     {subject, paragraphs} = said(mail.kind, mail, rules, nodes)
 
     text =
-      (paragraphs ++ [held_back(mail), where(nodes, mail.kind), link()])
+      (paragraphs ++ [held_back(mail), where(nodes, mail.kind), certificates(ending), link()])
       |> Enum.reject(&(&1 in [nil, ""]))
       |> Enum.join("\n\n")
 
@@ -280,6 +283,27 @@ defmodule Alternera.Proxy.DatabaseHealth.OutageMail do
   end
 
   defp where(_nodes, _kind), do: nil
+
+  # A mail is read on a phone: the first ten, and how many more.
+  defp certificates([]), do: nil
+
+  defp certificates(ending) do
+    {named, more} = Enum.split(ending, 10)
+    more = if more == [], do: [], else: ["- and #{length(more)} more"]
+
+    lines =
+      for %{name: name, tenant: tenant, ends_at: ends_at} <- named,
+          do: "- #{name}#{if tenant, do: " (#{tenant})"}: #{at(ends_at)}"
+
+    Enum.join(
+      [
+        "No certificate can be renewed until the database is back. " <>
+          "These end within #{Expiring.days()} days, or ended in the last #{Expiring.ended_days()}:"
+        | lines ++ more
+      ],
+      "\n"
+    )
+  end
 
   defp link, do: "See what works now: #{EndpointConfig.url()}/database-outage"
 

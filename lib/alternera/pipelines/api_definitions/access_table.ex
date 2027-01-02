@@ -27,13 +27,13 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
 
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.Access
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Repo
   alias Alternera.SystemActor
-  alias Ecto.Adapters.SQL
 
   @table :pipelines_cache
 
@@ -65,7 +65,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
       :none ->
         claim = claim(tenant_id, served)
 
-        case read(tenant_id, served) do
+        case KeptReads.read({:api_access, tenant_id, served}, fn -> read(tenant_id, served) end) do
           {:ok, entries} ->
             store(tenant_id, served, entries, claim)
             {:ok, entries}
@@ -214,8 +214,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
   # domain's, which Pipelines does not reach. A source other than saves is
   # releases, its default.
   defp read_release_environments(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT id::text FROM environments WHERE tenant_id = $1 AND source <> 'saves'",
            [Ecto.UUID.dump!(tenant_id)]
          ) do

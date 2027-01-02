@@ -67,6 +67,7 @@ defmodule Alternera.Proxy.SignInCopy do
     if :ets.whereis(@table) == :undefined,
       do: :ets.new(@table, [:set, :public, :named_table, read_concurrency: true])
 
+    _made_once = counter()
     :ok
   rescue
     # Two callers racing to create the table: the loser finds it made.
@@ -403,20 +404,24 @@ defmodule Alternera.Proxy.SignInCopy do
   def note(%{kind: :session} = entry) do
     row = %{id: entry.jti, subject: subject(entry.user_id), expires_at: entry.expires_at}
 
-    if loaded?() and password?(entry.user_id, entry.password),
-      do: :ets.insert(@table, Rows.objects(:session, row))
+    if loaded?() and password?(entry.user_id, entry.password) do
+      :ets.insert(@table, Rows.objects(:session, row))
+      changed()
+    end
 
     :ok
   end
 
   def note(%{kind: :signed_out} = entry) do
     :ets.delete(@table, {:session, entry.jti})
-    :ok
+    changed()
   end
 
   def note(%{kind: :taken, of: {kind, id}}) do
-    if row = value({kind, id}),
-      do: :ets.insert(@table, {{kind, id}, TakenAccess.turned_off(kind, row)})
+    if row = value({kind, id}) do
+      :ets.insert(@table, {{kind, id}, TakenAccess.turned_off(kind, row)})
+      changed()
+    end
 
     :ok
   end
@@ -571,7 +576,8 @@ defmodule Alternera.Proxy.SignInCopy do
   @spec put(Rows.scope(), [Rows.object()]) :: :ok
   def put(scope, objects) do
     before = held(scope)
-    :ets.insert(@table, objects ++ removed_pairs(scope, before, objects))
+    objects = objects ++ removed_pairs(scope, before, objects)
+    :ets.insert(@table, objects)
     now = MapSet.new(objects, &elem(&1, 0))
 
     for {key, _value} = object <- before, not MapSet.member?(now, key) do
@@ -579,6 +585,7 @@ defmodule Alternera.Proxy.SignInCopy do
       :ets.delete_object(@table, object)
     end
 
+    if Enum.sort(before) != Enum.sort(objects), do: changed()
     if scope == :all, do: :persistent_term.put(@loaded, true)
     :ok
   end
@@ -608,6 +615,28 @@ defmodule Alternera.Proxy.SignInCopy do
         do: object
   end
 
+  @counter {__MODULE__, :counter}
+
+  @doc "A number that is another after every change of the copy."
+  @spec version() :: non_neg_integer()
+  def version, do: :atomics.get(counter(), 1)
+
+  # After the change is made: whoever reads the number first and the copy then
+  # may have a newer copy than the number says, and never an older one.
+  defp changed, do: :atomics.add(counter(), 1, 1)
+
+  defp counter do
+    with nil <- :persistent_term.get(@counter, nil) do
+      counter = :atomics.new(1, signed: false)
+      :persistent_term.put(@counter, counter)
+      counter
+    end
+  end
+
+  @doc "All of the copy, as `put(:all, …)` takes it, for this node's next start."
+  @spec dump() :: [Rows.object()]
+  def dump, do: held(:all)
+
   @doc "Empties the copy: the mode is off."
   @spec clear() :: :ok
   def clear do
@@ -626,6 +655,19 @@ defmodule Alternera.Proxy.SignInCopy do
 
     for id <- select([{{{:tenant, :"$1"}, %{disabled: false}}, [], [:"$1"]}]),
         do: {id, Map.get(environments, id, [])}
+  end
+
+  @doc "The compiled versions of tests that the tenant's clients are set to, each once."
+  @spec test_versions(String.t()) :: [{:mock | :spy, pos_integer()}]
+  def test_versions(tenant_id) do
+    clients = select([{{{:client, :_}, %{tenant_id: tenant_id}}, [], [{:element, 2, :"$_"}]}])
+
+    # 0 is the tests as they are now.
+    for client <- clients,
+        {type, version} when is_integer(version) and version > 0 <-
+          [mock: client.mock_version, spy: client.spy_version],
+        uniq: true,
+        do: {type, version}
   end
 
   @doc "How many clients the copy holds."

@@ -26,6 +26,7 @@ defmodule Alternera.Pipelines.Store.Limits do
 
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.Licensing
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
@@ -249,7 +250,9 @@ defmodule Alternera.Pipelines.Store.Limits do
     rows =
       StepWait.run(fn ->
         read = fn ->
-          StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id)
+          KeptReads.read({:stores, tenant_id}, fn ->
+            StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id)
+          end)
         end
 
         # With a copy to go on with, nobody waits for a database that is away.

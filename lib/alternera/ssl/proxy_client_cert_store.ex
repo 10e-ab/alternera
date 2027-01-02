@@ -33,6 +33,7 @@ defmodule Alternera.SSL.ProxyClientCertStore do
   require Logger
 
   alias Alternera.Accounts.SignInMethods
+  alias Alternera.KeptReads
   alias Alternera.SSL.ProxyClientCertificate
   alias Alternera.SSL.X509
 
@@ -372,11 +373,12 @@ defmodule Alternera.SSL.ProxyClientCertStore do
     # its clients refuse at the handshake like any unknown fingerprint. The
     # tenant-disable write hook (`Changes.RefreshAuthCachesOnDisabledChange`)
     # triggers a refresh so the flip doesn't wait on the periodic reload.
-    ProxyClientCertificate
-    |> Ash.Query.filter(tenant.disabled == false)
-    |> Ash.Query.load(:client)
-    |> Ash.read(authorize?: false)
-    |> case do
+    query =
+      ProxyClientCertificate
+      |> Ash.Query.filter(tenant.disabled == false)
+      |> Ash.Query.load(:client)
+
+    case KeptReads.read({:client_certificates}, fn -> Ash.read(query, authorize?: false) end) do
       {:ok, certs} -> {:ok, Enum.map(certs, &to_row/1)}
       {:error, reason} -> {:error, reason}
     end

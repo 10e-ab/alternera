@@ -41,6 +41,25 @@ defmodule Alternera.Integration.WebSocketSessionCleanupTest do
     assert %{status: "closed"} = reload(session, tenant)
   end
 
+  # A node that started without the database cleans up when that is back, and
+  # has sessions of its own by then.
+  test "leaves a session that began after the given time alone", %{tenant: tenant} do
+    boot_time = DateTime.utc_now()
+    {:ok, session} = create_session(tenant)
+    options = [tenant_id: tenant.id, lookback: :retention_horizon]
+
+    assert {:ok, 0} =
+             WebSocketSessionCleanup.cleanup_stale_sessions([stale_before: boot_time] ++ options)
+
+    assert %{status: "connecting"} = reload(session, tenant)
+    later = DateTime.add(DateTime.utc_now(), 1)
+
+    assert {:ok, 1} =
+             WebSocketSessionCleanup.cleanup_stale_sessions([stale_before: later] ++ options)
+
+    assert %{status: "closed"} = reload(session, tenant)
+  end
+
   # The bound is a real filter, not just a formality: a session outside the
   # window is not visited.
   test "does not visit a session outside the lookback window", %{tenant: tenant} do

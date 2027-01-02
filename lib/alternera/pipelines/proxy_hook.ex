@@ -9,6 +9,7 @@ defmodule Alternera.Pipelines.ProxyHook do
 
   alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.BodyMatch
+  alias Alternera.Pipelines.Cache
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.EnvironmentSettings
@@ -300,9 +301,16 @@ defmodule Alternera.Pipelines.ProxyHook do
   end
 
   @impl true
+  def forget(tenant_id) do
+    Cache.clear(tenant_id)
+    Evaluator.invalidate_eval_mode_cache(tenant_id)
+    Limits.invalidate(tenant_id)
+    :ok
+  end
+
+  @impl true
   def warm(tenant_id, environments) do
-    Evaluator.get_evaluation_mode(tenant_id)
-    Engine.warm(tenant_id, environments)
+    Evaluator.warm(tenant_id, Engine.warm(tenant_id, environments))
     AccessTable.entries(tenant_id, :live)
     # Reads all of the tenant's stores' settings, whichever is asked for.
     Limits.mode(tenant_id, {:named, ""})

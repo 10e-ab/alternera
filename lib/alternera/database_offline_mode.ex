@@ -25,6 +25,7 @@ defmodule Alternera.DatabaseOfflineMode do
   clears it on exit (`clear/0`).
   """
 
+  alias Alternera.KeptReads
   alias Alternera.ScopedEnv
 
   @key {__MODULE__, :settings}
@@ -47,6 +48,10 @@ defmodule Alternera.DatabaseOfflineMode do
   @spec settings() :: settings()
   def settings, do: :persistent_term.get(@key, defaults())
 
+  @doc "Whether the setting has been read on this node since it started."
+  @spec known?() :: boolean()
+  def known?, do: :persistent_term.get(@key, nil) != nil
+
   @doc "Whether the mode is on here: switched on, and the key is the installation's own."
   @spec enabled?() :: boolean()
   def enabled?, do: settings().enabled and not public_key?()
@@ -62,6 +67,8 @@ defmodule Alternera.DatabaseOfflineMode do
   """
   @spec put(settings()) :: :ok
   def put(%{enabled: _, spool_max_bytes: _} = settings) do
+    KeptReads.keep(settings.enabled and not public_key?())
+
     if :persistent_term.get(@key, nil) != settings do
       :persistent_term.put(@key, settings)
 
@@ -79,6 +86,7 @@ defmodule Alternera.DatabaseOfflineMode do
   @spec clear() :: :ok
   def clear do
     :persistent_term.erase(@key)
+    KeptReads.keep(false)
     :ok
   end
 

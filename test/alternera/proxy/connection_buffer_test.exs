@@ -384,11 +384,14 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
     test "lets those go that were held before the outage was noticed", %{tenant: tenant} do
       other = Alternera.TestHelpers.create_tenant()
       pass_traffic(tenant)
+      # A write an earlier test left behind may have failed since `setup`.
+      RecordingOutage.database_up()
 
       passing = Task.async(fn -> open_inbound(tenant) end)
       holding = Task.async(fn -> open_inbound(other) end)
 
       Alternera.TestHelpers.assert_eventually(fn ->
+        refute RecordingOutage.down?(), "a write of another test failed meanwhile"
         assert %{held_producers: 2} = ConnectionBuffer.stats()
       end)
 

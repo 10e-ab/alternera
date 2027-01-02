@@ -191,8 +191,7 @@ defmodule Alternera.Pipelines.Revisions do
   """
   @spec whole_revisions(String.t(), String.t()) :: {:ok, [pos_integer()]} | {:error, term()}
   def whole_revisions(tenant_id, pipeline_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT DISTINCT (v.changes ->> 'revision')::bigint AS revision
            FROM pipelines_versions v
@@ -230,8 +229,7 @@ defmodule Alternera.Pipelines.Revisions do
   end
 
   defp unpinnable(tenant, set) do
-    SQL.query(
-      Repo,
+    Repo.read_sql(
       """
       SELECT p.id::text
       FROM pipelines p
