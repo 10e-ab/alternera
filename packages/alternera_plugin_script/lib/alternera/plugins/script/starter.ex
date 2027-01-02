@@ -174,7 +174,7 @@ defmodule Alternera.Plugins.Script.Starter do
   end
 
   # The options spelled out, so the starter shows what can be left out
-  # (`Script.Omit`).
+  # (`Alternera.Plugin.JsonOmit`).
   @omit_options ~s(omit_nulls = "none", omit_empty = false)
 
   defp return, do: "\nreturn json.encode(output, { #{@omit_options} })\n"

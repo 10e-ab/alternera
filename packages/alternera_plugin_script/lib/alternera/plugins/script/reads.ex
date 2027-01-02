@@ -220,7 +220,7 @@ defmodule Alternera.Plugins.Script.Reads do
   @doc """
   The script's `stream { from = "$.rows", as = "lines" }` line: a
   top-level call of `stream` with a table of literal strings, read before
-  the body arrives; `omit_nulls` and `omit_empty` (`Script.Omit`) may be
+  the body arrives; `omit_nulls` and `omit_empty` (`Alternera.Plugin.JsonOmit`) may be
   given too. `{:ok, %{from: from, as: as, omit_nulls: …, omit_empty: …}}`
   (each nil when not given), `:none` without such a line, `{:error, message}` for one the
   proxy cannot read before running the script (a value that is not a

@@ -209,8 +209,8 @@ inside a JSON object. `Settings` turns `from` into `records_at`
 `["a", "b"]`; a segment with a bracket is refused, `$` is `[]`) and `as`
 into `records_as` (nil for none or the array's own name, `:root` for
 `"$"`).
-`Script.Filter.new/3` then starts in mode `:seek`: `Plugins.Script.JsonPathSeek`
-reads object keys (decoded, the first of a repeated key, only the key
+`Script.Filter.new/3` then starts in mode `:seek`: the SDK's `Plugin.JsonPathSeek`
+(xref:#plugin-sdk-json-arrays[arrays inside a body]) reads object keys (decoded, the first of a repeated key, only the key
 being read held, at most 64 KiB) and skips every other value, tracking
 strings and depth, until the path's last key has an array value. Every
 byte it saw goes out as it came; at the `[` the filter switches to a
@@ -266,20 +266,20 @@ drops holds a comma (after the `]` a comma can only begin another key)
 the summary adds `keys_after_left_out: true` (`tail_left_out?`, in
 `counts/1`), and the held path sets the same key in its counts map
 (`{:records, text, counts}`).
-`Script.Omit` leaves nulls and empty values out of what the script
+The SDK's `Plugin.JsonOmit` leaves nulls and empty values out of what the script
 writes: `json.encode`'s second argument, and on a Stream script the
 `stream` line's `omit_nulls`/`omit_empty` (`omit_nulls` one of `none`, `objects`, `arrays`, `all`;
 `Settings`'s `omit`, read by
 `Reads.stream/1`), which the record worker applies to every element
 (`encode_record/6`: one left a null or empty it would drop as an array
-element, `Omit.drop_element?/2`, is `:dropped`) and to what `head` and `tail` return
-(`Omit.prune_frame/3`, keeping the path's keys whatever they hold, so
+element, `JsonOmit.drop_element?/2`, is `:dropped`) and to what `head` and `tail` return
+(`JsonOmit.prune_frame/3`, keeping the path's keys whatever they hold, so
 a path key that is not an object is refused by `JsonPathSeek` under
 its own name).
-`Lua.framed/5` turns a result into text: `JsonPathSeek.encode_head/3`
+`JsonPathSeek.framed/4` turns a result into text: its `encode_head/3`
 writes each object on the way with its keys and the path's key (or
 `records_as`) last, ending with the array's key and colon;
-`encode_tail/2` writes the keys of each object deepest first, each
+`encode_tail/3` writes the keys of each object deepest first, each
 closed. A result that is not an object, that holds the array's key, or
 that does not keep an object on the way is `invalid_result`. The held
 path runs the same steps over the whole body (`run_records_at/6`), so
@@ -767,7 +767,7 @@ term rebuilt from them (about six times the text) nor Jason's iodata
 encoding the rebuilt term would give. Strings and numbers are written
 by `:json` (`Plugin.JsonPath.scalar_text/1`), whose text for them is
 Jason's. With `omit_nulls` or `omit_empty`
-it still rebuilds the term (`from_lua/4`), prunes it (`Script.Omit`) and
+it still rebuilds the term (`from_lua/4`), prunes it (`JsonOmit`) and
 writes it with `Plugin.JsonPath.encode!/1`. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
 of what is not a function (`{:undefined_function, value}`) puts a frame

@@ -113,16 +113,16 @@ defmodule Alternera.Plugins.Script.Lua do
   alias Alternera.Plugin.Host
   alias Alternera.Plugin.JsonArrayStream
   alias Alternera.Plugin.JsonDoc
+  alias Alternera.Plugin.JsonOmit
   alias Alternera.Plugin.JsonPath
+  alias Alternera.Plugin.JsonPathSeek
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.Reads
   alias Alternera.Plugin.Variables
   alias Alternera.Plugins.Script.Helpers
   alias Alternera.Plugins.Script.JsonEdits
   alias Alternera.Plugins.Script.JsonLevel
-  alias Alternera.Plugins.Script.JsonPathSeek
   alias Alternera.Plugins.Script.Limits
-  alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.ResourcesApi
   alias Alternera.Plugins.Script.StoreApi
   alias Alternera.Plugins.Script.Xml
@@ -664,7 +664,7 @@ defmodule Alternera.Plugins.Script.Lua do
           tail: term() | nil,
           head_out: :drop | term(),
           head_object: term() | nil,
-          omit: Omit.t(),
+          omit: JsonOmit.t(),
           path: [String.t()],
           markers: markers(),
           max: pos_integer(),
@@ -704,7 +704,7 @@ defmodule Alternera.Plugins.Script.Lua do
         tail: tail_fn,
         head_out: :drop,
         head_object: Map.get(env, :head_object),
-        omit: Map.get(env, :omit) || Omit.none(),
+        omit: Map.get(env, :omit) || JsonOmit.none(),
         path: Map.get(env, :records_at, []),
         markers: markers,
         max: max_string_bytes,
@@ -783,10 +783,10 @@ defmodule Alternera.Plugins.Script.Lua do
   end
 
   # What the stream line omits, left out of what `head` or `tail` returned;
-  # the objects on the way to the array stay (`Omit.prune_frame/3`).
+  # the objects on the way to the array stay (`JsonOmit.prune_frame/3`).
   defp omitted(:drop, _records), do: :drop
   defp omitted(out, %{path: []}), do: out
-  defp omitted(out, %{path: path, omit: omit}), do: Omit.prune_frame(out, path, omit)
+  defp omitted(out, %{path: path, omit: omit}), do: JsonOmit.prune_frame(out, path, omit)
 
   # `head` or `tail` on its arguments: `{:ok, out, st}`, `out` what it
   # returned as JSON terms, `:drop` for nil or nothing.
@@ -1226,8 +1226,8 @@ defmodule Alternera.Plugins.Script.Lua do
          stats = %{"records" => length(outputs), "dropped" => length(outputs) - length(kept)},
          {:ok, tail_out, st} <- held_tail(records, "tail" in hooks, tail, path, stats),
          as = Map.get(env, :records_as),
-         {:ok, head} <- framed(records.head_out, prefix, path, :head, as),
-         {:ok, foot} <- framed(tail_out, tail, path, :tail, as) do
+         {:ok, head} <- framed(records.head_out, path, :head, as),
+         {:ok, foot} <- framed(tail_out, path, :tail, as) do
       json = IO.iodata_to_binary([head, "[", Enum.intersperse(kept, ","), "]", foot])
 
       counts = %{records: stats["records"], dropped: stats["dropped"]}
@@ -1268,43 +1268,15 @@ defmodule Alternera.Plugins.Script.Lua do
   end
 
   @doc """
-  The text around an array inside the body for what a script made of it:
-  what `head` or `tail` returned, encoded (`JsonPathSeek.encode_head/3`,
-  `encode_tail/2`), or for `:drop` (nil, or no such function) nothing of
-  those keys, only the objects on the way to the array
-  (`JsonPathSeek.skeleton/1`). With `as = "$"` (`:root`) nothing goes out
-  around the array, and `head` must return nil. `{:error, {:result,
-  message}}` for a result that does not fit.
+  The text around an array inside the body for what a script made of it
+  (`JsonPathSeek.framed/4`), a result that does not fit as `{:error,
+  {:result, message}}`.
   """
-  @spec framed(
-          :drop | term(),
-          binary(),
-          [String.t(), ...],
-          :head | :tail,
-          nil | String.t() | :root
-        ) ::
+  @spec framed(:drop | term(), [String.t(), ...], :head | :tail, nil | String.t() | :root) ::
           {:ok, iodata()} | {:error, {:result, String.t()}}
-  def framed(out, text, path, side, as \\ nil)
-
-  def framed(:drop, _text, _path, _side, :root), do: {:ok, []}
-
-  def framed(_out, _text, _path, :head, :root),
-    do: {:error, {:result, "head returns nil when the array is sent alone (stream's as = \"$\")"}}
-
-  def framed(:drop, text, path, side, as),
-    do: framed(JsonPathSeek.skeleton(path), text, path, side, as)
-
-  def framed(out, _text, path, side, as) do
-    result =
-      case side do
-        :head -> JsonPathSeek.encode_head(out, path, as)
-        :tail -> JsonPathSeek.encode_tail(out, path)
-      end
-
-    case result do
-      {:ok, iodata} -> {:ok, iodata}
-      {:error, message} -> {:error, {:result, message}}
-    end
+  def framed(out, path, side, as \\ nil) do
+    with {:error, message} <- JsonPathSeek.framed(out, path, side, as),
+         do: {:error, {:result, message}}
   end
 
   # The bytes before the array at `path`, its elements decoded, and the
@@ -1630,7 +1602,7 @@ defmodule Alternera.Plugins.Script.Lua do
   # A JSON record's output is what `each` returned, JSON-encoded. An XML
   # record's is a string as it is, or an element written as `xml.encode`
   # writes one.
-  # What the stream line omits (`Script.Omit`) is left out of the
+  # What the stream line omits (`Alternera.Plugin.JsonOmit`) is left out of the
   # element; an element left a null or empty that it would drop as an
   # array element is dropped.
   # Nothing omitted: the text is written straight from the tables
@@ -1640,9 +1612,9 @@ defmodule Alternera.Plugins.Script.Lua do
     do: encode_lua(value, st, markers, max)
 
   defp encode_record(:json, value, st, markers, max, omit) do
-    json = value |> from_lua(st, markers, max) |> Omit.prune(omit)
+    json = value |> from_lua(st, markers, max) |> JsonOmit.prune(omit)
 
-    if Omit.drop_element?(json, omit),
+    if JsonOmit.drop_element?(json, omit),
       do: :dropped,
       else: JsonPath.encode!(json)
   end
@@ -4016,12 +3988,12 @@ defmodule Alternera.Plugins.Script.Lua do
 
   @doc false
   # `json.encode(value, {omit_nulls = "objects", omit_empty = true})`: what
-  # `Script.Omit` leaves out is left out of the text.
+  # `Alternera.Plugin.JsonOmit` leaves out is left out of the text.
   def lua_json_encode([value | rest], st) do
     markers = :luerl.get_private(@markers, st)
 
     omit =
-      case Omit.parse(
+      case JsonOmit.parse(
              option(rest, "omit_nulls", "json.encode", st),
              option(rest, "omit_empty", "json.encode", st)
            ) do
@@ -4035,7 +4007,10 @@ defmodule Alternera.Plugins.Script.Lua do
           encode_lua(value, st, markers, Limits.cap(st))
 
         omit ->
-          value |> from_lua(st, markers, Limits.cap(st)) |> Omit.prune(omit) |> JsonPath.encode!()
+          value
+          |> from_lua(st, markers, Limits.cap(st))
+          |> JsonOmit.prune(omit)
+          |> JsonPath.encode!()
       end
 
     case Limits.check(byte_size(string), st) do

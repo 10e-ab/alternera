@@ -11293,8 +11293,9 @@ each filter's output the next one's input; a filter's first and last
 pieces pass through the filters after it, so the order of the steps
 composes as on the held path. `prepare/2` records the answer on the step
 as `:streams?`. Transform streams, so does a Script that defines
-`each(record)` (xref:plugins.adoc#script-plugin[the Script plugin]), and so does the experimental Map for
-`each` over the root array (<<map-and-script>>).
+`each(record)` (xref:plugins.adoc#script-plugin[the Script plugin]), a
+Lua 5.4 step in Stream mode (its chapter is in alternera-wasm), and the
+experimental Map for `each` over the root array (<<map-and-script>>).
 
 A filter's `chunk/2` and `finish/1` may return `{:error, type,
 message}` when it cannot go on: `malformed_body` for bytes it

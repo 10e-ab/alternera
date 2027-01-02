@@ -1235,6 +1235,25 @@ caller encoded put at a path unchecked) and, by position in the text,
 the values jumped over) and `fold_elements/4` (an array's elements'
 spans), with `reading/2` holding the file open across a walk of them.
 
+[[plugin-sdk-json-arrays]]
+==== An array inside a body, as it arrives
+
+`Plugin.JsonPathSeek` finds the array at a path of object keys in a body that
+arrives in pieces, so that a step can stream its elements (Script's and
+Lua 5.4's Stream mode). `keys/1` reads the path as a user writes it
+(`$.data.rows`, `.data.rows[]`). `feed/2` takes the next
+piece and answers `{:more, seek}`, `{:found, position}` at the array's `[` in
+that piece, or `:absent`; the caller keeps or sends the bytes. A caller that
+holds them holds at most `max_head_bytes/0` (16 MiB). `head_object/2` and `tail_object/2` decode the keys on
+either side of it, and `framed/4` writes what a script made of them around the
+array again, or `{:error, message}` for a result that does not fit. The
+elements are `JsonArrayStream`'s, or the step's own.
+
+`Plugin.JsonOmit` is what `omit_nulls` (`none`, `objects`, `arrays`, `all`)
+and `omit_empty` mean in every language: `parse/1`, `prune/2`,
+`prune_frame/3`, which keeps the objects on a path whatever they hold, and
+`drop_element?/2`.
+
 [[plugin-sdk-host]]
 === The host
 

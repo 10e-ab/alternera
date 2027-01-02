@@ -9,7 +9,7 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   `\\z` escape, `goto`), the step compiles the language as it is and is held
   to 5.4's answer.
 
-  Of the 288 cases, 256 pass, 3 differ on purpose and 29 use what the step
+  Of the 288 cases, 262 pass, 4 differ on purpose and 22 use what the step
   does not offer; the two lists below name them. A case in neither list
   must pass; a case that differs must fail as it says, and one not offered
   must fail for want of what it uses (its error names the missing
@@ -28,8 +28,7 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   alias Alternera.ScriptConformance
 
   # What the step does not offer, by group and case: the Later rows of the
-  # guide page, and Script's record mode (`each`, `stream`), which the step
-  # does not have.
+  # guide page.
   @not_offered %{
     "xml" => :xml,
     "time and random" => %{
@@ -38,19 +37,22 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
     },
     "os" => :os,
     "sandbox" => %{"os.execute is gone" => :os},
-    "errors" => %{"error in a record" => :records},
-    "records" => :records
+    "records" => %{"xml records" => :xml}
   }
 
   # Where the step answers differently on purpose: a script over its memory
   # limit fails as `memory_limit`, which names the limit and how to raise
-  # it, where Script fails as a script error.
+  # it, where Script fails as a script error; and Stream mode answers for a
+  # held body as for a streamed one, of which only the first byte is read to
+  # tell that it is no array, where Script parses a held body to tell JSON
+  # from text.
   @differs %{
     "limits" => %{
       "a doubling string hits the memory limit" => :memory_limit,
       "deep recursion fails" => :memory_limit,
       "a growing table hits the memory limit" => :memory_limit
-    }
+    },
+    "records" => %{"each on text skips" => :each_not_an_array}
   }
 
   @context %{
@@ -77,6 +79,9 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
             {:differs, :memory_limit} ->
               assert {:error, "memory_limit", _message, _extra} = result
 
+            {:differs, :each_not_an_array} ->
+              assert result == {:skip, :each_not_an_array}
+
             {:not_offered, reason} ->
               assert missing?(result, reason),
                      "#{c.id} no longer fails for want of #{reason}: it gave " <>
@@ -92,22 +97,21 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
     all = for {group, cases} <- ScriptConformance.groups(), c <- cases, do: listed(group, c.id)
 
     assert {length(all), Enum.count(all, &match?({:differs, _}, &1)),
-            Enum.count(all, &match?({:not_offered, _}, &1))} == {288, 3, 29}
+            Enum.count(all, &match?({:not_offered, _}, &1))} == {288, 4, 22}
   end
 
   # Whether `result` is the failure of a script that reaches for what the
-  # step does not offer: the missing function named in the error, or, for
-  # Script's record mode (`each` defined, nothing returned), no result.
+  # step does not offer: the missing function named in the error, or, for XML
+  # records, a body the step does not take for an array.
   defp missing?({:error, "script_error", message, _extra}, reason),
     do: message =~ missing_pattern(reason)
 
-  defp missing?({:skip, :no_result}, :records), do: true
+  defp missing?({:skip, :each_not_an_array}, :xml), do: true
   defp missing?(_result, _reason), do: false
 
   defp missing_pattern(:xml), do: ~r/global 'xml'/
   defp missing_pattern(:os), do: ~r/global 'os'|to 'pairs' \(table expected, got nil\)/
   defp missing_pattern(:random_seed), do: ~r/field 'seed'/
-  defp missing_pattern(:records), do: ~r/global 'stream'/
 
   # The cases where Script's native engine copies a Luerl refusal at save
   # and the step compiles 5.4 as it is.
