@@ -12,7 +12,8 @@ defmodule Alternera.Pipelines.Store.Copies.WriteBack do
   Of two writes the later wins, by the time they were made; increments are
   added to what is there (`Copies.Entry.settle/3`). A write that the
   database will never take, such as one of a deleted tenant, is dropped and
-  logged.
+  logged. One that it refuses for another reason of its own is tried again
+  later, after the others.
   """
 
   require Logger
@@ -35,32 +36,39 @@ defmodule Alternera.Pipelines.Store.Copies.WriteBack do
 
   @doc "Stores what is kept. `{:wait, ms}` when it had to leave some for later."
   @spec run((term() -> {atom() | nil, term()})) :: :ok | {:wait, pos_integer()}
-  def run(reason_to_wait \\ &Replayer.reason_to_wait/1), do: run(nil, nil, 0, reason_to_wait)
+  def run(reason_to_wait \\ &Replayer.reason_to_wait/1), do: run(nil, nil, {0, 0}, reason_to_wait)
 
-  defp run(previous, load, stored, reason_to_wait) do
+  # `done` counts the stored, and the refused, which stay kept.
+  defp run(previous, load, {stored, refused} = done, reason_to_wait) do
     case {Table.kept_keys(previous, @batch), reason_to_wait.(load)} do
       {[], _load} ->
         if stored > 0,
           do: Logger.info("Pipeline store: #{stored} writes made without the database are stored")
 
-        if Table.kept?(), do: {:wait, @wait_ms}, else: :ok
+        cond do
+          refused > 0 -> {:wait, @again_ms}
+          Table.kept?() -> {:wait, @wait_ms}
+          true -> :ok
+        end
 
       {_keys, {reason, _load}} when reason != nil ->
         {:wait, @wait_ms}
 
       {keys, {nil, load}} ->
-        case Enum.reduce_while(keys, 0, &store_next/2) do
+        case Enum.reduce_while(keys, done, &store_next/2) do
           :failed -> {:wait, @again_ms}
-          count -> run(List.last(keys), load, stored + count, reason_to_wait)
+          done -> run(List.last(keys), load, done, reason_to_wait)
         end
     end
   end
 
-  defp store_next(key, count) do
+  defp store_next(key, {stored, refused} = done) do
     case store(key, &Rows.store/3) do
-      :ok -> {:cont, count + 1}
-      :none -> {:cont, count}
-      :busy -> {:cont, count}
+      :ok -> {:cont, {stored + 1, refused}}
+      :none -> {:cont, done}
+      :busy -> {:cont, done}
+      # The others can still be stored.
+      :refused -> {:cont, {stored, refused + 1}}
       :error -> {:halt, :failed}
     end
   end
@@ -84,7 +92,7 @@ defmodule Alternera.Pipelines.Store.Copies.WriteBack do
         Process.sleep(@busy_ms)
         settle_key(key, times - 1)
 
-      result when result in [:busy, :error] ->
+      result when result in [:busy, :refused, :error] ->
         :error
 
       _stored_or_none ->
@@ -136,8 +144,17 @@ defmodule Alternera.Pipelines.Store.Copies.WriteBack do
         "could not be stored and is tried again: #{inspect(error, limit: 10)}"
     )
 
-    {:again, :error}
+    {:again, if(about_the_row?(error), do: :refused, else: :error)}
   end
+
+  # By the class of the error: data, integrity, a limit, or a lock on the row.
+  # Anything else, such as a server that shuts down, would meet every key.
+  defp about_the_row?(%Postgrex.Error{
+         postgres: %{pg_code: <<class::binary-size(2), _::binary>>}
+       }),
+       do: class in ["22", "23", "54", "55"]
+
+  defp about_the_row?(_error), do: false
 
   defp dropped({{tenant_id, name}, _key}, why) do
     Logger.error(

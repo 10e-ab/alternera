@@ -714,6 +714,41 @@ defmodule Alternera.Pipelines.StoreCopiesTest do
       assert in_database(tenant, "k") == "no number"
     end
 
+    test "a write that the database refuses for now does not hold up the others",
+         %{tenant: tenant} = ctx do
+      persistent(tenant, %{during_outage: :read_write})
+      load(tenant)
+      away(ctx)
+      for key <- ["a", "b", "c"], do: assert(put(tenant, key, key) == :ok)
+
+      # Refuses whichever key comes first.
+      [first | others] = Table.kept_keys(nil, 10)
+      {_store, {_store_key, refused}} = first
+
+      Repo.query!(
+        "ALTER TABLE pipeline_store_entries ADD CONSTRAINT refused_for_now " <>
+          "CHECK (key <> '#{refused}') NOT VALID"
+      )
+
+      back(ctx)
+      raise_module_level(WriteBack, :error)
+
+      log =
+        capture_log(fn ->
+          assert_eventually(fn ->
+            assert WriteBack.run(fn _load -> {nil, nil} end) == {:wait, 10_000}
+            assert Table.kept_keys(nil, 10) == [first]
+          end)
+        end)
+
+      assert log =~ "is tried again"
+      for {_store, {_store_key, key}} <- others, do: assert(in_database(tenant, key) == key)
+
+      Repo.query!("ALTER TABLE pipeline_store_entries DROP CONSTRAINT refused_for_now")
+      store_kept()
+      assert in_database(tenant, refused) == refused
+    end
+
     test "the file has the copies and what is to be stored", %{tenant: tenant} = ctx do
       persistent(tenant, %{during_outage: :read_write})
       put(tenant, "k", 1)

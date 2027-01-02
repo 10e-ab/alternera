@@ -6213,7 +6213,9 @@ When the database is back, `Copies.WriteBack` stores what is kept, 100 keys at a
 time, while `RecordingSpool.Replayer.reason_to_wait/1` finds nothing more urgent
 for the database. A key is claimed first, so that it is stored once. Of the kept
 write and the row, the later by the time it was made wins; increments are added
-to the row's value. An operation on a key that is still kept stores that key
+to the row's value. A write that the database can never take is dropped and
+logged; one that it refuses for another reason of its own stays kept and is tried
+again after 10 s, and the others are stored meanwhile. An operation on a key that is still kept stores that key
 first, and a clear or a delete by prefix drops what is kept for its keys, on
 every node. A delete that is stored leaves a row that ended 36,500 days ago, which
 `Persistent.sweep_expired/0` spares for an hour: another node may have an older
