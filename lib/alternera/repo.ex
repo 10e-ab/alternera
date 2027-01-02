@@ -3,6 +3,7 @@ defmodule Alternera.Repo do
     otp_app: :alternera
 
   alias Alternera.KeptReads
+  alias Ecto.Adapters.SQL
 
   @impl true
   def installed_extensions do
@@ -142,6 +143,6 @@ defmodule Alternera.Repo do
 
   # Only called for within a read that is kept.
   defp key(way, queryable, opts) do
-    fn -> {way, opts[:prefix], Ecto.Adapters.SQL.to_sql(:all, __MODULE__, queryable)} end
+    fn -> {way, opts[:prefix], SQL.to_sql(:all, __MODULE__, queryable)} end
   end
 end

@@ -29,8 +29,8 @@ defmodule Alternera.Testing.TestsRuntime do
 
   alias Alternera.HttpUtils
   alias Alternera.KeptReads
-  alias Alternera.Proxy.SignInCopy
   alias Alternera.Matching
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Testing.ConditionEvaluator
   alias Alternera.Testing.TestMatcher
   alias Alternera.Testing.TestsCompiler
@@ -680,20 +680,18 @@ defmodule Alternera.Testing.TestsRuntime do
     end)
   end
 
+  # Every test of the tenant, into ETS.
   defp do_sync_enabled_state(tenant_id) do
-    # Get all tests for tenant and update ETS
-    try do
-      tests = read_enabled(tenant_id)
+    tests = read_enabled(tenant_id)
 
-      Enum.each(tests, fn test ->
-        :ets.insert(:tests_enabled_state, {{tenant_id, test.id}, test.enabled})
-      end)
+    Enum.each(tests, fn test ->
+      :ets.insert(:tests_enabled_state, {{tenant_id, test.id}, test.enabled})
+    end)
 
-      Logger.debug("Synced enabled state for #{length(tests)} tests for tenant #{tenant_id}")
-    rescue
-      error ->
-        Logger.error("Failed to sync enabled state for tenant #{tenant_id}: #{inspect(error)}")
-    end
+    Logger.debug("Synced enabled state for #{length(tests)} tests for tenant #{tenant_id}")
+  rescue
+    error ->
+      Logger.error("Failed to sync enabled state for tenant #{tenant_id}: #{inspect(error)}")
   end
 
   defp remember_failed_load(state, key),

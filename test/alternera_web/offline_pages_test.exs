@@ -17,6 +17,7 @@ defmodule AlterneraWeb.OfflinePagesTest do
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Declaration
   alias Alternera.Proxy.SignInCopy
+  alias Alternera.Proxy.SignInCopy.Loader
 
   @nothing_changed "The database is offline. Nothing was changed."
 
@@ -260,7 +261,7 @@ defmodule AlterneraWeb.OfflinePagesTest do
       {:ok, view, _html} = live(ctx.admin_conn, "/database-outage")
       refute has_element?(view, "#database-outage-certificates")
 
-      Alternera.Proxy.SignInCopy.Loader.warm_tenants()
+      Loader.warm_tenants()
       go_offline(ctx)
       {:ok, view, _html} = live(ctx.admin_conn, "/database-outage")
       assert has_element?(view, "#database-outage-certificates tr", "Shop front")
